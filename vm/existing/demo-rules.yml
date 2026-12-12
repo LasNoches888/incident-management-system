@@ -1,0 +1,28 @@
+  # ===== Демо-правила для системы управления инцидентами =====
+  # Вставьте весь этот блок в КОНЕЦ вашего alerts.yml. Он должен быть на том же уровне вложенности,
+  # что и остальные группы: строки «- name: ...» выровнены по другим группам под «groups:».
+  #
+  # Правила не зависят ни от каких метрик: алерт сам «включается» и «выключается» по минутам часа
+  # (функция minute() возвращает минуту текущего часа), поэтому в Prometheus гарантированно
+  # периодически появляются алерты, а потом исчезают. Для демонстрации — именно то, что нужно.
+  - name: demo-incident-system
+    rules:
+      - alert: DemoHighCpuUsage          # горит 2 минуты из каждых 5
+        expr: minute(vector(time())) % 5 < 2
+        labels: {severity: medium, host: srv-web-01}
+        annotations: {summary: "Демо: высокая загрузка CPU на srv-web-01"}
+
+      - alert: DemoDiskAlmostFull        # горит 3 минуты из каждых 7
+        expr: minute(vector(time())) % 7 < 3
+        labels: {severity: critical, host: srv-db-01}
+        annotations: {summary: "Демо: диск на srv-db-01 почти заполнен"}
+
+      - alert: DemoHighLatency           # горит 1 минуту из каждых 4
+        expr: minute(vector(time())) % 4 == 1
+        labels: {severity: high, host: srv-app-01}
+        annotations: {summary: "Демо: высокая задержка ответа srv-app-01"}
+
+      - alert: DemoCertExpiresSoon       # горит 4 минуты из каждых 11
+        expr: minute(vector(time())) % 11 < 4
+        labels: {severity: low, host: srv-mail-01}
+        annotations: {summary: "Демо: срок действия сертификата srv-mail-01 истекает"}

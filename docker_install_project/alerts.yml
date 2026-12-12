@@ -1,0 +1,40 @@
+groups:
+  - name: node
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Origin is unavailable"
+
+      - alert: DiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk / is full over than 85%"
+
+  - name: demo-incident-system
+    rules:
+      - alert: DemoHighCpuUsage
+        expr: minute(vector(time())) % 5 < 2
+        labels: {severity: medium, host: srv-web-01}
+        annotations: {summary: "Демо: высокая загрузка CPU на srv-web-01"}
+
+      - alert: DemoDiskAlmostFull
+        expr: minute(vector(time())) % 7 < 3
+        labels: {severity: critical, host: srv-db-01}
+        annotations: {summary: "Демо: диск на srv-db-01 почти заполнен"}
+
+      - alert: DemoHighLatency
+        expr: minute(vector(time())) % 4 == 1
+        labels: {severity: high, host: srv-app-01}
+        annotations: {summary: "Демо: высокая задержка ответа srv-app-01"}
+
+      - alert: DemoCertExpiresSoon
+        expr: minute(vector(time())) % 11 < 4
+        labels: {severity: low, host: srv-mail-01}
+        annotations: {summary: "Демо: срок действия сертификата srv-mail-01 истекает"}

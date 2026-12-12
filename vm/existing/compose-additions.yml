@@ -1,0 +1,14 @@
+# Добавьте этот блок в docker-compose.yml, где у вас уже описан prometheus (в раздел services, с таким же отступом
+# в 2 пробела, как у остальных сервисов). Тогда симулятор окажется в одной сети с Prometheus, и тот увидит его
+# по имени sim-exporter:9101 — без портов и без правил файрвола.
+#
+# Замените <пользователь> на имя пользователя на ВМ (папка появится после  deploy.ps1 -Existing).
+
+  sim-exporter:
+    build: /home/<пользователь>/incident-system/simulator
+    command: ["python", "sim_exporter.py"]
+    restart: unless-stopped
+
+# Затем в папке с вашим docker-compose.yml:
+#   sudo docker compose up -d --build sim-exporter
+# И в prometheus.yml добавьте задание (см. prometheus-additions.yml): targets: ["sim-exporter:9101"]

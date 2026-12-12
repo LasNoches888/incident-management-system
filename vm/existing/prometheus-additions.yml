@@ -1,0 +1,25 @@
+# Что добавить в КОНФИГУРАЦИЮ ВАШЕГО Prometheus, чтобы в нём появились данные и алерты симулятора.
+# Это две правки — подключить источник метрик и подключить файл правил.
+
+# 1) В prometheus.yml, в раздел scrape_configs: добавьте задание (IP — адрес виртуальной машины,
+#    если Prometheus запущен в контейнере; если установлен на самой ВМ — можно 127.0.0.1)
+scrape_configs:
+  # ... ваши существующие задания остаются без изменений ...
+  - job_name: sim
+    scrape_interval: 5s
+    static_configs:
+      - targets: ["sim-exporter:9101"]      # если sim-exporter добавлен в ваш compose (existing/compose-additions.yml)
+
+# 2) В prometheus.yml, в раздел rule_files: добавьте путь к файлу правил
+#    (скопируйте vm/prometheus/rules.yml рядом с prometheus.yml; если Prometheus в контейнере —
+#     примонтируйте файл в контейнер, например -v ./rules.yml:/etc/prometheus/rules.yml:ro)
+rule_files:
+  # ... ваши существующие файлы ...
+  - /etc/prometheus/rules.yml
+
+# 3) Перечитайте конфигурацию:
+#      curl -X POST http://127.0.0.1:9090/-/reload      (если Prometheus запущен с --web.enable-lifecycle)
+#      или: docker restart <контейнер-prometheus>  /  sudo systemctl restart prometheus
+#
+# Проверка:  http://<IP_ВМ>:9090/targets  (задание sim — UP)  и  http://<IP_ВМ>:9090/alerts
+# Алерты появятся не сразу: «аварии» симулятора возникают случайно, в среднем раз в ~90 секунд.

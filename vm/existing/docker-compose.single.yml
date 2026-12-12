@@ -1,0 +1,103 @@
+services:
+  prometheus:
+    image: prom/prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter
+    command:
+      - '--path.rootfs=/host'
+    network_mode: host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: metrics
+      POSTGRES_PASSWORD: metricspa55
+      POSTGRES_DB: metrics
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbixpa55
+      POSTGRES_DB: zabbix
+    ports:
+      - "10051:10051"
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbixpa55
+      POSTGRES_DB: zabbix
+      PHP_TZ: Asia/Yekaterinburg
+    ports:
+      - "8080:8080"
+    depends_on:
+      - zabbix-server
+      - postgres
+    restart: unless-stopped
+
+  # ===== система управления инцидентами =====
+  # Сборщик: раз в несколько секунд забирает алерты из Prometheus и Zabbix и кладёт их в базу incidents.
+  incident-collector:
+    build: __ROOT__/collector
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: incidents
+      DB_USER: incident_collector
+      DB_PASSWORD: incident_collector_pwd
+      PROMETHEUS_URL: http://prometheus:9090
+      ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+      ZABBIX_USER: Admin
+      ZABBIX_PASSWORD: zabbix
+      WEBHOOK_PORT: "0"
+    depends_on:
+      - postgres
+      - prometheus
+      - zabbix-web
+    restart: unless-stopped
+
+  # Наполнитель Zabbix: создаёт тестовые хосты и триггеры и шлёт им значения, чтобы в Zabbix были данные и проблемы.
+  zabbix-feeder:
+    build: __ROOT__/simulator
+    command: ["python", "zabbix_feeder.py"]
+    environment:
+      ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+      ZABBIX_SERVER: zabbix-server
+      ZABBIX_PORT: "10051"
+      ZABBIX_USER: Admin
+      ZABBIX_PASSWORD: zabbix
+      SEND_INTERVAL: "10"
+      EPISODE_EVERY_SEC: "90"
+    depends_on:
+      - zabbix-server
+      - zabbix-web
+    restart: unless-stopped
+
+volumes:
+  promdata:
+  pgdata:

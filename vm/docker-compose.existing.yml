@@ -1,0 +1,58 @@
+# Режим «Zabbix, Prometheus и БД уже стоят на ВМ».
+# Поднимает ТОЛЬКО то, чего у вас нет:
+#   collector      — забирает алерты из ваших Zabbix и Prometheus и кладёт в вашу БД
+#   sim-exporter   — (по желанию, профиль "sim-host") виртуальные серверы с «авариями» для вашего Prometheus
+#   zabbix-feeder  — создаёт в вашем Zabbix хосты/шаблон/триггеры и шлёт значения (профиль "zabbix-feeder")
+#
+# Все контейнеры работают в сети хоста (network_mode: host), поэтому к сервисам ВМ обращаются по 127.0.0.1,
+# независимо от того, запущены они в Docker или установлены обычным способом.
+# Настройки — в vm/.env (шаблон: .env.existing.example).
+#
+#   docker compose -f docker-compose.existing.yml up -d --build
+#   docker compose -f docker-compose.existing.yml --profile zabbix-feeder up -d --build
+name: incident-collector
+
+services:
+  collector:
+    build: ../collector
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      DB_HOST: ${DB_HOST:-127.0.0.1}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-incidents}
+      DB_USER: incident_collector
+      DB_PASSWORD: ${COLLECTOR_DB_PASSWORD:-incident_collector_pwd}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://127.0.0.1:9090}
+      ZABBIX_URL: ${ZABBIX_URL:-http://127.0.0.1:8080/api_jsonrpc.php}
+      ZABBIX_USER: ${ZABBIX_USER:-Admin}
+      ZABBIX_PASSWORD: ${ZABBIX_PASSWORD:-zabbix}
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-0}          # 0 = приём webhook'ов выключен (включайте вместе с WEBHOOK_TOKEN)
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+
+  # Запускайте этот вариант (--profile sim-host) только если не добавили sim-exporter в compose вашего Prometheus
+  # (см. existing/compose-additions.yml — рекомендуемый способ: Prometheus увидит его по имени в общей сети).
+  sim-exporter:
+    profiles: ["sim-host"]
+    build: ../simulator
+    network_mode: host
+    restart: unless-stopped
+    command: ["python", "sim_exporter.py"]
+    environment:
+      SIM_PORT: ${SIM_PORT:-9101}
+      EPISODE_EVERY_SEC: ${EPISODE_EVERY_SEC:-90}
+
+  zabbix-feeder:
+    profiles: ["zabbix-feeder"]
+    build: ../simulator
+    network_mode: host
+    restart: unless-stopped
+    command: ["python", "zabbix_feeder.py"]
+    environment:
+      ZABBIX_URL: ${ZABBIX_URL:-http://127.0.0.1:8080/api_jsonrpc.php}
+      ZABBIX_SERVER: ${ZABBIX_SERVER:-127.0.0.1}
+      ZABBIX_PORT: ${ZABBIX_PORT:-10051}
+      ZABBIX_USER: ${ZABBIX_USER:-Admin}
+      ZABBIX_PASSWORD: ${ZABBIX_PASSWORD:-zabbix}
+      SEND_INTERVAL: 10
+      EPISODE_EVERY_SEC: ${EPISODE_EVERY_SEC:-90}

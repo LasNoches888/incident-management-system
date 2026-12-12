@@ -1,0 +1,151 @@
+# Демо-стенд на виртуальной машине:
+#   PostgreSQL (БД инцидентов) + PgAdmin + Prometheus + node_exporter + симулятор + сборщик алертов
+#   профиль "zabbix"  — свой Zabbix (server + web + БД) и наполнитель
+#   профиль "feeder"  — только наполнитель (если Zabbix уже стоит на ВМ; адрес задать в .env)
+#
+#   docker compose up -d --build                    # БД, Prometheus, симулятор, сборщик
+#   docker compose --profile zabbix up -d --build   # то же + Zabbix
+name: incident-system
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: incidents
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_pwd}
+    ports:
+      - "${DB_PORT:-5432}:5432"            # наружу — чтобы клиентское приложение подключалось по IP виртуалки
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db:/docker-entrypoint-initdb.d:ro   # 01..05_*.sql выполняются при первом старте
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d incidents"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  pgadmin:
+    image: dpage/pgadmin4:8
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@corp.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - promdata:/prometheus
+    depends_on:
+      - sim-exporter
+      - node-exporter
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    ports:
+      - "9100:9100"
+
+  sim-exporter:
+    build: ../simulator
+    restart: unless-stopped
+    command: ["python", "sim_exporter.py"]
+    environment:
+      EPISODE_EVERY_SEC: ${EPISODE_EVERY_SEC:-90}
+    ports:
+      - "9101:9101"
+
+  collector:
+    build: ../collector
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: incidents
+      DB_USER: incident_collector
+      DB_PASSWORD: ${COLLECTOR_DB_PASSWORD:-incident_collector_pwd}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
+      ZABBIX_URL: ${ZABBIX_URL:-http://zabbix-web:8080/api_jsonrpc.php}
+      ZABBIX_USER: ${ZABBIX_USER:-Admin}
+      ZABBIX_PASSWORD: ${ZABBIX_PASSWORD:-zabbix}
+      WEBHOOK_PORT: 8088
+    ports:
+      - "8088:8088"                         # webhook-приёмник (Alertmanager / Zabbix)
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- Zabbix
+  zabbix-db:
+    profiles: ["zabbix"]
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:-zabbix_pwd}
+    volumes:
+      - zbxdata:/var/lib/postgresql/data
+
+  zabbix-server:
+    profiles: ["zabbix"]
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:-zabbix_pwd}
+    ports:
+      - "10051:10051"
+    depends_on:
+      - zabbix-db
+
+  zabbix-web:
+    profiles: ["zabbix"]
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    restart: unless-stopped
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:-zabbix_pwd}
+      PHP_TZ: Europe/Moscow
+    ports:
+      - "${ZABBIX_WEB_PORT:-8081}:8080"     # интерфейс: http://<ip-вм>:8081  (Admin / zabbix)
+    depends_on:
+      - zabbix-server
+
+  zabbix-feeder:
+    profiles: ["zabbix", "feeder"]
+    build: ../simulator
+    restart: unless-stopped
+    command: ["python", "zabbix_feeder.py"]
+    environment:
+      ZABBIX_URL: ${ZABBIX_URL:-http://zabbix-web:8080/api_jsonrpc.php}
+      ZABBIX_SERVER: ${ZABBIX_SERVER:-zabbix-server}
+      ZABBIX_USER: ${ZABBIX_USER:-Admin}
+      ZABBIX_PASSWORD: ${ZABBIX_PASSWORD:-zabbix}
+      SEND_INTERVAL: 10
+      EPISODE_EVERY_SEC: ${EPISODE_EVERY_SEC:-90}
+
+volumes:
+  pgdata:
+  promdata:
+  zbxdata:
