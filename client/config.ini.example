@@ -1,0 +1,12 @@
+# Параметры подключения клиента к базе данных.
+# Скопируйте файл в config.ini и укажите адрес своей виртуальной машины.
+# Для собранного IncidentClient.exe файл config.ini должен лежать рядом с exe.
+# Переменные окружения INCIDENT_DB_HOST, INCIDENT_DB_PORT, INCIDENT_DB_NAME,
+# INCIDENT_DB_USER и INCIDENT_DB_PASSWORD имеют приоритет над этим файлом.
+[database]
+host = 192.168.111.131
+port = 5432
+dbname = incidents
+user = incident_app
+password = incident_app_pwd
+last_login = head
